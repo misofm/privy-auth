@@ -26,13 +26,13 @@ build config; this package names neither.
 
 | Import | Loads | For |
 | --- | --- | --- |
-| `@misofm/privy-auth` | `effect` (`Schema`, `Option`); no React, no `@mysten/sui`; Privy as types only | the browser, at boot |
-| `@misofm/privy-auth/signer` | `@mysten/sui` (Ed25519, BLAKE2b, base58) | the browser, lazily on first signature |
+| `@misofm/privy-auth` | `effect` (`Schema`, `Option`); no React, no `@unconfirmed/effect-sui`; Privy as types only | the browser, at boot |
+| `@misofm/privy-auth/signer` | `@unconfirmed/effect-sui`, `@unconfirmed/effect-bcs` (BLAKE2b, BCS, base58) | the browser, lazily on first signature |
 | `@misofm/privy-auth/server` | `effect`, WebCrypto, `fetch` | Cloudflare Workers, Bun, Node 20+ |
 | `@misofm/privy-auth/react` | `effect`, React; `@privy-io/react-auth` for `usePrivyActions` only | the browser, with the sign-in screen (and inside `PrivyProvider`) |
 | `@misofm/privy-auth/ui` | React, ui-sdk (`@ui-sdk/react` 0.1.0-beta.17) for the fields; `OAuthButton`, the marks and `ConsentLine` import no ui-sdk | the browser, the sign-in screen |
 
-The package is written in Effect 4 (`effect` is a peer, `>=4.1.2 <4.2`):
+The package is written in Effect 4 (`effect` is a peer, `>=4.1.6 <4.2`):
 
 - Every failure is a `Schema.TaggedError`.
 - Untrusted input is decoded with `Schema`: Privy's errors, linked accounts, identity tokens and
@@ -88,11 +88,10 @@ Errors an app has no word for fall back to the step's own failure.
 
 | Export | What |
 | --- | --- |
-| `suiWallet(linkedAccounts)` | `Result<Option<SuiWallet>, InvalidSuiWallet>`: the same wallet as `suiWalletAccount`, its key decoded and checked against the address. `None` means no Privy Sui wallet; `Some({ address, publicKey })` means one that can sign (address normalized); `InvalidSuiWallet` means one that can't. It reads synchronously in render. In an Effect, use `yield* Effect.fromResult(suiWallet(accounts))`. |
+| `suiWallet(linkedAccounts)` | `Result<Option<SuiWallet>, InvalidSuiWallet>`: the same wallet as `suiWalletAccount`, its key decoded and checked against the address. `None` means no Privy Sui wallet; `Some({ address, publicKey })` means one that can sign (address normalized as `Address`, `publicKey` as `SignatureScheme.PublicKey`); `InvalidSuiWallet` means one that can't. It reads synchronously in render. In an Effect, use `yield* Effect.fromResult(suiWallet(accounts))`. |
 | `InvalidSuiWallet` | `Schema.TaggedError`; `reason` is `NoAddress`, `NoPublicKey`, `UnreadablePublicKey` or `NotTheAddressKey`. |
-| `walletPublicKey(encoded)` | `Option<Ed25519PublicKey>`: the key as Privy encodes it, as hex of 32 bytes (with or without `0x`), hex of 33 bytes led by flag `00`, or base58 of 32 bytes. |
-| `PrivySigner` | A `@mysten/sui` `Signer` (the SDK calls it with Promises). Build it with `PrivySigner.of(wallet, signHash)` or `new PrivySigner(publicKey, signHash)`. `sign(digest)` hands `0x`-hex to `signHash` (Privy's `signRawHash`), and rejects with `InvalidSignature` if anything but 64 bytes comes back. `signTransaction` and `signPersonalMessage` work unchanged. |
-| `InvalidSignature` | `Schema.TaggedError` with the `length` Privy answered. |
+| `walletPublicKey(encoded)` | `Option<SignatureScheme.PublicKey>`: the key as Privy encodes it, as hex of 32 bytes (with or without `0x`), hex of 33 bytes led by flag `00`, or base58 of 32 bytes. |
+| `privySigner(wallet, signHash)` | An `@unconfirmed/effect-sui` `Signer`: `Signer.signTransaction`, `Signer.signPersonalMessage`, `Tx.execute` and `Tx.run` all work with it. `sign(intentMessage)` hashes the intent message with BLAKE2b-256, hands `0x`-hex to `signHash` (Privy's `signRawHash`), and answers the serialized Ed25519 signature (`0x00 \|\| signature \|\| publicKey`); a rejection or anything other than a 64-byte hex signature fails with `Signer.SigningError`. |
 | `SuiWallet`, `SignHash` | Types. |
 
 ### `@misofm/privy-auth/server`
@@ -163,7 +162,7 @@ that tree-shakes leaves Privy out of a chunk that uses `useSignIn` alone).
 | `.initOAuth(provider)` | `Effect<void, PrivyFailure>`: done as the page is sent to Google or Apple (same tab). Privy finishes the sign-in where the page comes back. |
 | `.createSuiWallet` | `Effect<User, PrivyCallFailed>`: makes the signed-in account's Privy embedded Sui wallet (`createWallet({ chainType: 'sui' })`) unless it has one, and answers the user with it once Privy's hooks show it, so it signs at once. Never a second wallet from this hook: it reads the user the hooks show signed in (waiting for them while Privy loads or finishes a sign-in), calls made together share one request, and a wallet Privy has answered is not asked for again, so trying it again is safe. Fails when no one is signed in, and when the hooks don't show the user, or the wallet made, in 10 s (by `Clock`). |
 | `.refreshIdentityToken` | `Effect<Option<string>, PrivyCallFailed>`: a fresh token (`getIdentityToken`); `None` when no one is signed in. `isSignedOutRefresh(failure.cause)` tells a sign-in that is over. |
-| `.signRawHash(address, hash)` | `Promise<0x…>`: Ed25519 over a 32-byte digest by the wallet at `address`, with Privy's hooks as they are when it is called. A Promise, because `PrivySigner` calls it as one: `PrivySigner.of(wallet, (hash) => actions.signRawHash(wallet.address, hash))`. |
+| `.signRawHash(address, hash)` | `Promise<0x…>`: Ed25519 over a 32-byte digest by the wallet at `address`, with Privy's hooks as they are when it is called. A Promise, as Privy's `useSignRawHash` returns, handed to `privySigner`: `privySigner(wallet, (hash) => actions.signRawHash(wallet.address, hash))`. |
 | `.logout` | `Effect<void, PrivyCallFailed>`. |
 | `PrivyCallFailed` | `Schema.TaggedError`: `call` (`createSuiWallet`, `identityToken` or `logout`) and `cause`. |
 | `PrivyActionsCallbacks`, `PrivySession` | Types: of `callbacks`, and of `session`. |
@@ -309,14 +308,15 @@ on one of the app's actions and take none (`busy`).
   flows (wallet creation, refresh, retries, sign-out), how the screen's actions are routed and run,
   the app's own error types and every sentence the person sees, and its API session.
   `privyFailure` returns the package's errors, which each app maps onto its own.
-- **Bundle:** the core never imports `@mysten/sui`, `effect/http` or Privy's runtime, so it can
-  sit in an entry chunk next to the app's own `effect`. The fan app keeps the Sui SDK out of its
-  entry by importing `@misofm/privy-auth/signer` lazily. `/react` and `/ui` are modules per part
-  (`sideEffects: false`): `useSignIn` alone brings no Privy, and `OAuthButton`, the marks and
-  `ConsentLine` alone bring no ui-sdk (the fan app's `SignInPending`, in its route tree, uses them).
-- **Promises where the SDK wants them:** `PrivySigner` is a `@mysten/sui` `Signer` whose `sign`
-  returns a Promise, because the SDK calls it that way. Its typed failure (`InvalidSignature`) is
-  thrown as a tagged error.
+- **Bundle:** the core never imports `@unconfirmed/effect-sui`, `@unconfirmed/effect-bcs`,
+  `effect/http` or Privy's runtime, so it can sit in an entry chunk next to the app's own `effect`.
+  The fan app keeps the Sui SDK out of its entry by importing `@misofm/privy-auth/signer` lazily.
+  `/react` and `/ui` are modules per part (`sideEffects: false`): `useSignIn` alone brings no
+  Privy, and `OAuthButton`, the marks and `ConsentLine` alone bring no ui-sdk (the fan app's
+  `SignInPending`, in its route tree, uses them).
+- **Effect-native signing:** `privySigner` returns an `@unconfirmed/effect-sui` `Signer` whose
+  `sign` is an `Effect` failing with `Signer.SigningError`, wrapping Privy's Promise-based
+  `signRawHash`.
 
 ## Install
 
@@ -328,8 +328,9 @@ Pin it exactly, as its peers are pinned.
 
 Peer dependencies:
 
-- `effect` `>=4.1.2 <4.2`, required. Use one copy: the app's own.
-- `@mysten/sui` `2.38.0`, optional; needed for `/signer` only.
+- `effect` `>=4.1.6 <4.2`, required. Use one copy: the app's own.
+- `@unconfirmed/effect-sui` `>=0.1.2 <0.2` and `@unconfirmed/effect-bcs` `>=0.1.1 <0.2`, optional;
+  needed for `/signer` only.
 - `@privy-io/react-auth` `3.52.0`, optional; the core's `.d.ts` names `User` and
   `PrivyClientConfig`, and `/react`'s `usePrivyActions` calls its hooks.
 - `react` `>=19`, optional; needed for `/react` and `/ui`.
@@ -340,9 +341,9 @@ No runtime dependencies.
 ## Integrating a new product
 
 1. Add the product's origins (production and dev) to the production Privy app's allowed domains.
-2. Install `@misofm/privy-auth` (above), `effect` 4.1.x, `react` 19, `@privy-io/react-auth` `3.52.0`
-   and `@ui-sdk/react` + `@ui-sdk/core` `0.1.0-beta.17`, plus `@mysten/sui` `2.38.0` if the
-   product signs.
+2. Install `@misofm/privy-auth` (above), `effect` 4.1.x (`>=4.1.6`), `react` 19,
+   `@privy-io/react-auth` `3.52.0` and `@ui-sdk/react` + `@ui-sdk/core` `0.1.0-beta.17`, plus
+   `@unconfirmed/effect-sui` and `@unconfirmed/effect-bcs` if the product signs.
 3. Mount `PrivyProvider` with `appId` from the build config and
    `config={privyConfig({ theme, accentColor })}`. Inside it, call `usePrivyActions` once, where
    Google or Apple return (check with `oauthReturnPending(location.search)`). Never `useLogin`.
@@ -351,7 +352,7 @@ No runtime dependencies.
    `InvalidSuiWallet` means the account can't sign: say so and sign out. `onComplete` comes once
    Privy's hooks act for the user, so nothing here needs to wait for `ready` or `authenticated`;
    elsewhere, read `actions.session`.
-5. Sign with `PrivySigner.of(wallet, (hash) => actions.signRawHash(wallet.address, hash))`, from
+5. Sign with `privySigner(wallet, (hash) => actions.signRawHash(wallet.address, hash))`, from
    `onComplete` on, and straight after `createSuiWallet` answers.
 6. Map the `PrivyFailure`s onto the product's own errors and words, e.g. with
    `Match.tagsExhaustive` or a `switch` on `_tag`. Keep a refused code as a `WrongCode` (the

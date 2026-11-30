@@ -1,7 +1,8 @@
 /**
  * `@misofm/privy-auth`: Privy sign-in pieces every Miso app shares, without React and without
- * `@mysten/sui` (Privy is imported as types only), so it can load in an app's entry. Signing is
- * `@misofm/privy-auth/signer`; verifying identity tokens on a server, `@misofm/privy-auth/server`.
+ * `@unconfirmed/effect-sui` (Privy is imported as types only), so it can load in an app's entry.
+ * Signing is `@misofm/privy-auth/signer`; verifying identity tokens on a server,
+ * `@misofm/privy-auth/server`.
  */
 export { emailOf, suiWalletAccount, type SuiWalletAccount, type UserEmails } from './account.js';
 export { privyConfig, type PrivyConfigOptions } from './config.js';

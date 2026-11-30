@@ -9,13 +9,16 @@ Read `README.md` first. It covers the entries, the API, the design split and the
   retries, error types, words on screen, API sessions) stays in the apps. If a change would make
   one app behave differently, it belongs in that app.
 - **Entries and weight:**
-  - `src/index.ts` (core) must never import `@mysten/sui`, `effect/http` or any Privy runtime.
-    Privy is `import type` only, because apps load the core in their entry chunk.
-  - Anything that needs the Sui SDK goes in `src/signer.ts` (`/signer`).
+  - `src/index.ts` (core) must never import `@unconfirmed/effect-sui`, `@unconfirmed/effect-bcs`,
+    `effect/http` or any Privy runtime. Privy is `import type` only, because apps load the core
+    in their entry chunk.
+  - Anything that needs `@unconfirmed/effect-sui` or `@unconfirmed/effect-bcs` goes in
+    `src/signer.ts` (`/signer`).
   - Server code goes in `src/server.ts` (`/server`): `effect`, WebCrypto and a `fetch` function
     (no `effect/http`: a Worker serving with `HttpServer` alone shouldn't carry `HttpClient`); no
-    Privy types, no `@mysten/sui`, so it runs on Cloudflare Workers and Bun. Services come as
-    values too (`PrivyKeys.makeJwks`, `fromKey`, `makeVerificationKey`), layers beside them.
+    Privy types, no `@unconfirmed/effect-sui`, so it runs on Cloudflare Workers and Bun. Services
+    come as values too (`PrivyKeys.makeJwks`, `fromKey`, `makeVerificationKey`), layers beside
+    them.
   - React goes in `/react` (`src/react.ts`: `privy-actions.ts`, `sign-in.ts`, `sign-in-flow.ts`)
     and `/ui` (`src/ui.ts`, one module per part in `src/ui/`). Keep them a module per part so a
     bundler drops what an import doesn't use: `sign-in*.ts` never import Privy's runtime, and
@@ -24,8 +27,7 @@ Read `README.md` first. It covers the entries, the API, the design split and the
 - **Effect 4, house style** (as the apps write it): every failure is
   a `Schema.TaggedError`; untrusted input (Privy's errors, linked accounts, tokens, JWKS) is
   decoded with `Schema`, never with hand-rolled guards; absence is `Option`, a synchronous check
-  that can fail a `Result`; nothing throws or answers `undefined` for a failure (the one throw is
-  `PrivySigner.sign`'s `InvalidSignature`, because the SDK calls it as a Promise). Services are
+  that can fail a `Result`; nothing throws or answers `undefined` for a failure. Services are
   `Context.Service` with static layers (and `make…` values), their methods
   `Effect.fn("Service.method")`; time comes from `Clock` (`withWallTime` for an app's own clock
   function), HTTP from a `fetch` function through `Effect.tryPromise`, WebCrypto the same, with
@@ -60,10 +62,10 @@ Read `README.md` first. It covers the entries, the API, the design split and the
   The package never retries a step that sends an email, spends one of a code's tries, or could
   make a wallet. Each has its row in the README's "Once, waits and retries"; a new one gets a
   row there.
-- **Peers:** `effect` `>=4.1.2 <4.2`, required (the apps' 4.1.2; developed against
-  4.1.2). `@mysten/sui` `2.38.0`, `@privy-io/react-auth` `3.52.0` and `@ui-sdk/react` +
-  `@ui-sdk/core` `0.1.0-beta.17` sit at the apps' exact versions, `react` `>=19`; all optional.
-  No runtime dependencies.
+- **Peers:** `effect` `>=4.1.6 <4.2`, required (developed against 4.1.6).
+  `@unconfirmed/effect-sui` `>=0.1.2 <0.2` and `@unconfirmed/effect-bcs` `>=0.1.1 <0.2` (developed
+  against 0.1.2 / 0.1.1), `@privy-io/react-auth` `3.52.0` and `@ui-sdk/react` + `@ui-sdk/core`
+  `0.1.0-beta.17` sit at the apps' versions, `react` `>=19`; all optional. No runtime dependencies.
 - **TypeScript:** `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, NodeNext
   ESM. Relative imports end in `.js`. Build with `tsc` only (`tsconfig.build.json` → `dist/`).
   Untrusted input (tokens, linked accounts, JWKS) is read with guards, never cast blindly.

@@ -1,24 +1,31 @@
 /**
- * `@misofm/privy-auth/signer`: the account's Privy embedded Sui wallet as a `@mysten/sui`
- * `Signer`. Its own entry because it loads `@mysten/sui` (Ed25519, BLAKE2b, base58): an app
- * imports it lazily, when the wallet first signs or its key is first checked.
+ * `@misofm/privy-auth/signer`: the account's Privy embedded Sui wallet as an
+ * `@unconfirmed/effect-sui` `Signer`. Its own entry because it loads `@unconfirmed/effect-sui` and
+ * `@unconfirmed/effect-bcs` (BLAKE2b, BCS, base58): an app imports it lazily, when the wallet
+ * first signs or its key is first checked.
  *
  * Privy supports Sui as a "tier 2" chain: it makes the Ed25519 key and signs a raw 32-byte hash
- * with it (`useSignRawHash`), nothing more. `PrivySigner.sign` hands that hash to Privy; the SDK
- * builds the intent digest and the serialized signature exactly as for a local keypair.
+ * with it (`useSignRawHash`), nothing more. `privySigner`'s `sign` hashes the intent message with
+ * BLAKE2b-256, hands that digest to Privy, and serializes the Sui Ed25519 signature
+ * (`0x00 || signature || publicKey`) exactly as for a local keypair.
  */
-import { type SignatureScheme, Signer } from '@mysten/sui/cryptography';
-import { Ed25519PublicKey } from '@mysten/sui/keypairs/ed25519';
-import { fromBase58, fromHex, normalizeSuiAddress, toHex } from '@mysten/sui/utils';
-import { Option, Result, Schema } from 'effect';
+import * as Bcs from '@unconfirmed/effect-bcs/Bcs';
+import * as Bytes from '@unconfirmed/effect-bcs/Bytes';
+import * as Address from '@unconfirmed/effect-sui/Address';
+import * as Ed25519 from '@unconfirmed/effect-sui/Ed25519';
+import * as Hash from '@unconfirmed/effect-sui/Hash';
+import type * as SignatureScheme from '@unconfirmed/effect-sui/SignatureScheme';
+import * as Signer from '@unconfirmed/effect-sui/Signer';
+import { Effect, Option, Result, Schema } from 'effect';
 
 import { findSuiWallet, walletFields } from './account.js';
+import { normalizeSuiAddress } from './address.js';
 
 /** The account's Sui wallet, its public key checked against its address. */
 export type SuiWallet = {
   /** The wallet's address, normalized (`0x`, 64 lowercase hex digits). */
-  readonly address: string;
-  readonly publicKey: Ed25519PublicKey;
+  readonly address: Address.Address;
+  readonly publicKey: SignatureScheme.PublicKey;
 };
 
 /**
@@ -34,19 +41,15 @@ export class InvalidSuiWallet extends Schema.TaggedError<InvalidSuiWallet>()('In
   }
 }
 
-/** Privy's wallet answered something other than a 64-byte Ed25519 signature (thrown by `PrivySigner.sign`). */
-export class InvalidSignature extends Schema.TaggedError<InvalidSignature>()('InvalidSignature', {
-  length: Schema.Number,
-}) {
-  override get message() {
-    return `Privy answered no Ed25519 signature (${this.length} bytes)`;
-  }
-}
-
 /** Signs a 32-byte digest, hex in and out (`0x…`): Privy's `signRawHash` for the wallet. */
 export type SignHash = (hash: `0x${string}`) => Promise<`0x${string}`>;
 
-const ED25519_FLAG = '00';
+const ED25519_FLAG_HEX = '00';
+const ED25519_SIGNATURE_BYTES = 64;
+const ED25519_PUBLIC_KEY_BYTES = 32;
+
+const decodeBase58Key = Schema.decodeUnknownOption(Bcs.Digest);
+const encodeDigest = Bcs.encodeSync(Bcs.Digest);
 
 /**
  * A tier-2 wallet's Ed25519 public key as Privy encodes it: hex (with or without `0x`, the
@@ -54,14 +57,11 @@ const ED25519_FLAG = '00';
  * can't be confused: hex keys are 64 or 66 characters, base58 ones 43 or 44 and never contain
  * `0`. Anything else is `None`.
  */
-export const walletPublicKey = (encoded: string): Option.Option<Ed25519PublicKey> => {
+export const walletPublicKey = (encoded: string): Option.Option<SignatureScheme.PublicKey> => {
   const hex = encoded.replace(/^0x/i, '');
-  if (/^[0-9a-f]{64}$/i.test(hex)) return Option.some(new Ed25519PublicKey(fromHex(hex)));
-  if (/^[0-9a-f]{66}$/i.test(hex) && hex.startsWith(ED25519_FLAG)) return Option.some(new Ed25519PublicKey(fromHex(hex.slice(2))));
-  return Option.flatMap(
-    Option.liftThrowable(fromBase58)(encoded),
-    Option.liftPredicate((bytes) => bytes.length === 32),
-  ).pipe(Option.map((bytes) => new Ed25519PublicKey(bytes)));
+  if (/^[0-9a-f]{64}$/i.test(hex)) return Option.some({ flag: Ed25519.FLAG, bytes: Bytes.fromHex(hex) });
+  if (/^[0-9a-f]{66}$/i.test(hex) && hex.startsWith(ED25519_FLAG_HEX)) return Option.some({ flag: Ed25519.FLAG, bytes: Bytes.fromHex(hex.slice(2)) });
+  return Option.map(decodeBase58Key(encoded), (digest) => ({ flag: Ed25519.FLAG, bytes: encodeDigest(digest).slice(1) }));
 };
 
 /**
@@ -80,43 +80,49 @@ export const suiWallet = (linkedAccounts: ReadonlyArray<unknown>): Result.Result
   if (Option.isNone(encoded)) return Result.fail(new InvalidSuiWallet({ reason: 'NoPublicKey' }));
   const publicKey = walletPublicKey(encoded.value);
   if (Option.isNone(publicKey)) return Result.fail(new InvalidSuiWallet({ reason: 'UnreadablePublicKey' }));
-  const keyAddress = publicKey.value.toSuiAddress();
+  const keyAddress = Address.fromPublicKey(publicKey.value.flag, publicKey.value.bytes);
   if (keyAddress !== normalizeSuiAddress(address)) return Result.fail(new InvalidSuiWallet({ reason: 'NotTheAddressKey' }));
   return Result.succeed(Option.some({ address: keyAddress, publicKey: publicKey.value }));
 };
 
 /**
- * The wallet as a Sui `Signer` (the SDK calls it with Promises): `signTransaction` and
- * `signPersonalMessage` work unchanged. `PrivySigner.of(wallet, signHash)` makes one from
- * `suiWallet`'s answer.
+ * The wallet as an `@unconfirmed/effect-sui` `Signer`: `Signer.signTransaction`,
+ * `Signer.signPersonalMessage`, `Tx.execute` and `Tx.run` all work with it. `sign(intentMessage)`
+ * hashes the intent message with BLAKE2b-256, hands `0x`-hex to `signHash` (Privy's
+ * `signRawHash`), and answers the serialized Ed25519 signature (`0x00 || signature || publicKey`);
+ * a failure from `signHash` or anything other than a 64-byte hex signature fails with
+ * `Signer.SigningError`.
  */
-export class PrivySigner extends Signer {
-  readonly #publicKey: Ed25519PublicKey;
-  readonly #signHash: SignHash;
-
-  constructor(publicKey: Ed25519PublicKey, signHash: SignHash) {
-    super();
-    this.#publicKey = publicKey;
-    this.#signHash = signHash;
-  }
-
-  /** The signer of a wallet `suiWallet` found. */
-  static of(wallet: SuiWallet, signHash: SignHash): PrivySigner {
-    return new PrivySigner(wallet.publicKey, signHash);
-  }
-
-  /** Ed25519 over `digest` by Privy's wallet; anything but 64 bytes back rejects with `InvalidSignature`. */
-  async sign(digest: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-    const signature = fromHex((await this.#signHash(`0x${toHex(digest)}`)).replace(/^0x/i, ''));
-    if (signature.length !== 64) throw new InvalidSignature({ length: signature.length });
-    return new Uint8Array(signature);
-  }
-
-  getKeyScheme(): SignatureScheme {
-    return 'ED25519';
-  }
-
-  getPublicKey(): Ed25519PublicKey {
-    return this.#publicKey;
-  }
-}
+export const privySigner = (wallet: SuiWallet, signHash: SignHash): Signer.Signer => {
+  const pk = wallet.publicKey.bytes.slice();
+  const publicKey: SignatureScheme.PublicKey = { flag: Ed25519.FLAG, bytes: pk };
+  return {
+    address: wallet.address,
+    publicKey,
+    sign: (intentMessage) =>
+      Effect.gen(function* () {
+        const digest = Hash.blake2b256(intentMessage);
+        const raw = yield* Effect.tryPromise({
+          try: () => signHash(`0x${Bytes.toHex(digest)}`),
+          catch: (cause) =>
+            new Signer.SigningError({
+              reason: 'failed',
+              message: cause instanceof Error ? cause.message : String(cause),
+            }),
+        });
+        const hex = raw.replace(/^0x/i, '');
+        if (!/^[0-9a-f]{128}$/i.test(hex)) {
+          return yield* new Signer.SigningError({
+            reason: 'failed',
+            message: `Privy answered no Ed25519 signature (${hex.length % 2 === 0 && /^[0-9a-f]*$/i.test(hex) ? `${hex.length / 2} bytes` : 'invalid hex'})`,
+          });
+        }
+        const sig = Bytes.fromHex(hex);
+        const out = new Uint8Array(1 + ED25519_SIGNATURE_BYTES + ED25519_PUBLIC_KEY_BYTES);
+        out[0] = Ed25519.FLAG;
+        out.set(sig, 1);
+        out.set(pk, 1 + ED25519_SIGNATURE_BYTES);
+        return out;
+      }),
+  };
+};

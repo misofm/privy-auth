@@ -34,8 +34,8 @@ export const walletFields = (wallet: unknown): Option.Option<SuiWalletAccount> =
 /**
  * The account's Privy embedded Sui wallet among `linkedAccounts` (Privy's `user.linkedAccounts`),
  * its public key not decoded: what an app needs at boot (the address) without loading
- * `@mysten/sui`. `None` when it has none (or it names no address). To sign, or to check the key
- * against the address, use `suiWallet` from `@misofm/privy-auth/signer`.
+ * `@unconfirmed/effect-sui`. `None` when it has none (or it names no address). To sign, or to
+ * check the key against the address, use `suiWallet` from `@misofm/privy-auth/signer`.
  */
 export const suiWalletAccount = (linkedAccounts: ReadonlyArray<unknown>): Option.Option<SuiWalletAccount> =>
   Option.flatMap(findSuiWallet(linkedAccounts), walletFields);

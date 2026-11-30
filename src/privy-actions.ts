@@ -81,8 +81,8 @@ export interface PrivyActions {
   readonly refreshIdentityToken: Effect.Effect<Option.Option<string>, PrivyCallFailed>;
   /**
    * An Ed25519 signature over a 32-byte digest by the Sui wallet at `address` (`signRawHash`), hex
-   * both ways. A Promise, because `PrivySigner` (the Sui SDK) calls it as one. It signs with
-   * Privy's hooks as they are when it is called, whichever render it was taken from.
+   * both ways. A Promise, as Privy's `useSignRawHash` returns (handed to `privySigner`). It signs
+   * with Privy's hooks as they are when it is called, whichever render it was taken from.
    */
   readonly signRawHash: (address: string, hash: `0x${string}`) => Promise<`0x${string}`>;
   /** Ends Privy's sign-in. */

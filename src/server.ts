@@ -1,7 +1,7 @@
 /**
  * `@misofm/privy-auth/server`: Privy identity tokens verified on a server, as Effects, with
- * WebCrypto and `fetch` only (Cloudflare Workers, Bun, Node 20+, browsers). No `@mysten/sui`, no
- * Privy SDK, no `effect/http`.
+ * WebCrypto and `fetch` only (Cloudflare Workers, Bun, Node 20+, browsers). No
+ * `@unconfirmed/effect-sui`, no Privy SDK, no `effect/http`.
  *
  * A token is accepted when it is a compact JWS signed ES256 by Privy (`PrivyKeys`: the app's
  * verification key, or a key from its JWKS named by `kid`), issued by `privy.io` for `appId` (its
